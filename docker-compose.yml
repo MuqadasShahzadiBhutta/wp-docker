@@ -1,0 +1,89 @@
+# ============================================================
+#  My WordPress Shop on Docker
+#  4 containers:  nginx (front door) -> wordpress (website)
+#                 -> db (MySQL database)   + phpmyadmin (DB viewer)
+#  Start:  docker compose up -d      Stop:  docker compose down
+# ============================================================
+
+services:
+
+  # 1) MySQL = the "cupboard" where all data is stored
+  db:
+    image: mysql:8.0
+    container_name: wp-db
+    restart: unless-stopped                 # if it crashes, Docker starts it again
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}   # values come from the .env file
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    volumes:
+      - db_data:/var/lib/mysql              # data stays safe even if container is deleted
+    networks:
+      - backend                             # private network, NO public port
+    healthcheck:                            # "are you alive?" check every 10 seconds
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # 2) WordPress = the website itself (Apache + PHP)
+  wordpress:
+    image: wordpress:latest
+    container_name: wp-site
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy          # wait until MySQL is really ready
+    environment:
+      WORDPRESS_DB_HOST: db:3306            # "db" = name of the MySQL service
+      WORDPRESS_DB_NAME: ${MYSQL_DATABASE}
+      WORDPRESS_DB_USER: ${MYSQL_USER}
+      WORDPRESS_DB_PASSWORD: ${MYSQL_PASSWORD}
+    volumes:
+      - wp_data:/var/www/html               # themes, plugins, uploaded images
+    networks:
+      - frontend
+      - backend
+    # NOTE: no "ports" here -> nobody can reach WordPress directly, only through nginx
+
+  # 3) Nginx = the "security guard at the front door" (the ONLY public entry)
+  nginx:
+    image: nginx:alpine
+    container_name: wp-nginx
+    restart: unless-stopped
+    depends_on:
+      - wordpress
+    ports:
+      - "8080:80"                           # open http://localhost:8080
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - frontend
+
+  # 4) phpMyAdmin = a window to look inside the database
+  phpmyadmin:
+    image: phpmyadmin:latest
+    container_name: wp-phpmyadmin
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PMA_HOST: db
+    ports:
+      - "8081:80"                           # open http://localhost:8081
+    networks:
+      - backend
+      - frontend
+
+# Named volumes = permanent storage boxes managed by Docker
+volumes:
+  db_data:
+  wp_data:
+
+# Two networks: frontend (nginx <-> wordpress), backend (wordpress <-> mysql)
+networks:
+  frontend:
+  backend:
